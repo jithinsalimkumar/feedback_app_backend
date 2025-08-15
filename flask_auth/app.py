@@ -9,15 +9,10 @@ from flask import Flask, request, jsonify, g
 from werkzeug.security import generate_password_hash, check_password_hash
 import jwt
 
-# For sentiment analysis - install these if not available:
-# pip install scikit-learn textblob
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.naive_bayes import MultinomialNB
 from textblob import TextBlob
 
-# -------------------------
-# Configuration
-# -------------------------
 APP_DB = "app.db"
 EMOTION_MODEL_FILE = "emotion_model.pkl"
 VECTORIZER_FILE = "tfidf_vectorizer.pkl"
@@ -26,9 +21,6 @@ SECRET_KEY = os.environ.get("FLASK_SECRET", "feedback@2025")
 app = Flask(__name__)
 app.config["SECRET_KEY"] = SECRET_KEY
 
-# -------------------------
-# Create and train sentiment model if not exists
-# -------------------------
 def create_sentiment_model():
     """Create and train a simple sentiment analysis model"""
     print("Creating sentiment analysis model...")
@@ -69,11 +61,9 @@ def create_sentiment_model():
         ("Neither good nor bad", "neutral"),
     ]
     
-    # Prepare data
     texts = [item[0] for item in sample_data]
     labels = [item[1] for item in sample_data]
     
-    # Create TF-IDF vectorizer
     vectorizer = TfidfVectorizer(
         max_features=1000,
         stop_words='english',
@@ -81,56 +71,45 @@ def create_sentiment_model():
         lowercase=True
     )
     
-    # Transform texts
     X = vectorizer.fit_transform(texts)
     y = np.array(labels)
     
-    # Train model
     model = MultinomialNB()
     model.fit(X, y)
-    
-    # Save model and vectorizer
+
     with open(EMOTION_MODEL_FILE, "wb") as f:
         pickle.dump(model, f)
     
     with open(VECTORIZER_FILE, "wb") as f:
         pickle.dump(vectorizer, f)
     
-    print("✅ Sentiment model created and saved!")
+    print("Sentiment model created and saved!")
     return model, vectorizer
 
-# -------------------------
-# Load or create sentiment model
-# -------------------------
 def load_pickle(path):
     if not os.path.exists(path):
-        print(f"❌ File not found: {path}")
+        print(f"File not found: {path}")
         return None
     
     try:
         with open(path, "rb") as f:
             obj = pickle.load(f)
-        print(f"✅ Successfully loaded: {path}")
+        print(f"Successfully loaded: {path}")
         return obj
     except Exception as e:
-        print(f"❌ Failed to load {path}: {e}")
+        print(f"Failed to load {path}: {e}")
         return None
 
-# Load models
 print("Loading sentiment analysis models...")
 sentiment_model = load_pickle(EMOTION_MODEL_FILE)
 tfidf_vectorizer = load_pickle(VECTORIZER_FILE)
 
-# Create models if they don't exist
 if sentiment_model is None or tfidf_vectorizer is None:
     print("Creating new sentiment analysis model...")
     sentiment_model, tfidf_vectorizer = create_sentiment_model()
 
-print("✅ Sentiment analysis ready!")
+print("Sentiment analysis ready!")
 
-# -------------------------
-# Sentiment prediction functions
-# -------------------------
 def predict_sentiment_ml(text):
     """Predict sentiment using trained ML model"""
     if not text or text.strip() == "":
@@ -144,12 +123,12 @@ def predict_sentiment_ml(text):
         prediction = sentiment_model.predict(X)
         predicted_sentiment = str(prediction[0])
         
-        print(f"💭 ML Sentiment: '{text[:50]}...' -> {predicted_sentiment}")
+        print(f"ML Sentiment: '{text[:50]}...' -> {predicted_sentiment}")
         return predicted_sentiment
         
     except Exception as e:
-        print(f"❌ ML sentiment prediction error: {e}")
-        return predict_sentiment_textblob(text)  # Fallback
+        print(f"ML sentiment prediction error: {e}")
+        return predict_sentiment_textblob(text) 
 
 def predict_sentiment_textblob(text):
     """Fallback sentiment analysis using TextBlob"""
@@ -168,20 +147,17 @@ def predict_sentiment_textblob(text):
             return "neutral"
             
     except Exception as e:
-        print(f"❌ TextBlob sentiment error: {e}")
-        return "neutral"  # Safe default
+        print(f"TextBlob sentiment error: {e}")
+        return "neutral"  
 
 def predict_sentiment(text):
     """Main sentiment prediction function"""
-    # Try ML model first, fallback to TextBlob
+   
     result = predict_sentiment_ml(text)
     if result == "Unknown":
         result = predict_sentiment_textblob(text)
     return result
 
-# -------------------------
-# Database helpers
-# -------------------------
 def get_db_connection():
     conn = getattr(g, "_database", None)
     if conn is None:
@@ -223,14 +199,10 @@ def init_db():
     
     conn.commit()
     conn.close()
-    print("✅ Database initialized.")
+    print("Database initialized.")
 
-# Initialize database
 init_db()
 
-# -------------------------
-# JWT helpers
-# -------------------------
 def create_token(payload_dict):
     if "exp" not in payload_dict:
         payload_dict["exp"] = datetime.datetime.utcnow() + datetime.timedelta(hours=2)
@@ -286,9 +258,6 @@ def token_required(f):
         return f(current_user=user, token_data=data, *args, **kwargs)
     return decorated
 
-# -------------------------
-# Routes
-# -------------------------
 @app.route("/api", methods=["GET"])
 def health():
     return jsonify({"message": "API server is running", "sentiment_model_loaded": sentiment_model is not None}), 200
@@ -326,7 +295,6 @@ def login():
     email = data.get("email")
     password = data.get("password")
     
-    # Static admin login
     if email == "admin" and password == "admin123":
         token = create_token({"user_id": 0, "is_admin": True})
         print("Admin logged in (static admin)")
@@ -426,9 +394,6 @@ def profile(current_user, token_data):
         "is_admin": current_user.get("is_admin")
     }), 200
 
-# -------------------------
-# Test sentiment endpoint (optional)
-# -------------------------
 @app.route("/test-sentiment", methods=["POST"])
 def test_sentiment():
     """Test endpoint to check sentiment prediction"""
@@ -439,8 +404,7 @@ def test_sentiment():
         return jsonify({"error": "Text required"}), 400
     
     sentiment = predict_sentiment(text)
-    
-    # Also get TextBlob sentiment for comparison
+  
     try:
         blob = TextBlob(text)
         textblob_sentiment = "positive" if blob.sentiment.polarity > 0.1 else "negative" if blob.sentiment.polarity < -0.1 else "neutral"
@@ -456,12 +420,9 @@ def test_sentiment():
         "textblob_polarity": textblob_polarity
     })
 
-# -------------------------
-# Run
-# -------------------------
 if __name__ == "__main__":
     print("🚀 Starting Flask server with sentiment analysis...")
-    print("📊 Sentiment model status:", "✅ Ready" if sentiment_model else "❌ Not loaded")
+    print("📊 Sentiment model status:", "Ready" if sentiment_model else "Not loaded")
     print("🔑 Admin login: email='admin', password='admin123'")
     print("🧪 Test sentiment at: POST /test-sentiment with {'text': 'your text here'}")
     app.run(debug=True)
