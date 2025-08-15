@@ -1,8 +1,8 @@
 {
   "info": {
-    "name": "Flask Auth API (Email Login)",
-    "_postman_id": "abcd1234-5678-efgh-ijkl-987654321111",
-    "description": "Postman collection for testing Flask Login & Signup API with Email & JWT using SQLite",
+    "name": "Flask Auth API (Email + Admin Flag)",
+    "_postman_id": "abcd1234-5678-efgh-ijkl-987654322222",
+    "description": "Postman collection for testing Flask Login & Signup API with Email, Admin Flag, and JWT using SQLite",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -22,7 +22,7 @@
       "response": []
     },
     {
-      "name": "Signup",
+      "name": "Signup - Normal User",
       "request": {
         "method": "POST",
         "header": [
@@ -33,7 +33,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n    \"email\": \"zane@example.com\",\n    \"password\": \"1234\"\n}"
+          "raw": "{\n    \"email\": \"user@example.com\",\n    \"password\": \"1234\",\n    \"is_admin\": 0\n}"
         },
         "url": {
           "raw": "http://127.0.0.1:5000/signup",
@@ -46,7 +46,7 @@
       "response": []
     },
     {
-      "name": "Login",
+      "name": "Signup - Admin User",
       "request": {
         "method": "POST",
         "header": [
@@ -57,7 +57,55 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n    \"email\": \"zane@example.com\",\n    \"password\": \"1234\"\n}"
+          "raw": "{\n    \"email\": \"admin@example.com\",\n    \"password\": \"adminpass\",\n    \"is_admin\": 1\n}"
+        },
+        "url": {
+          "raw": "http://127.0.0.1:5000/signup",
+          "protocol": "http",
+          "host": ["127.0.0.1"],
+          "port": "5000",
+          "path": ["signup"]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Login - Normal User",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"email\": \"user@example.com\",\n    \"password\": \"1234\"\n}"
+        },
+        "url": {
+          "raw": "http://127.0.0.1:5000/login",
+          "protocol": "http",
+          "host": ["127.0.0.1"],
+          "port": "5000",
+          "path": ["login"]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Login - Admin User",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"email\": \"admin@example.com\",\n    \"password\": \"adminpass\"\n}"
         },
         "url": {
           "raw": "http://127.0.0.1:5000/login",
