@@ -1,49 +1,190 @@
-# app.py
+# app.py - Complete Flask application with sentiment analysis
 import os
 import pickle
 import datetime
 import sqlite3
+import numpy as np
 from functools import wraps
-
 from flask import Flask, request, jsonify, g
 from werkzeug.security import generate_password_hash, check_password_hash
 import jwt
 
+# For sentiment analysis - install these if not available:
+# pip install scikit-learn textblob
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.naive_bayes import MultinomialNB
+from textblob import TextBlob
+
 # -------------------------
 # Configuration
 # -------------------------
-APP_DB = "app.db"  # sqlite file
+APP_DB = "app.db"
 EMOTION_MODEL_FILE = "emotion_model.pkl"
 VECTORIZER_FILE = "tfidf_vectorizer.pkl"
-SECRET_KEY = os.environ.get("FLASK_SECRET", "replace_this_with_a_strong_secret")
+SECRET_KEY = os.environ.get("FLASK_SECRET", "feedback@2025")
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = SECRET_KEY
 
 # -------------------------
-# Load model & vectorizer
+# Create and train sentiment model if not exists
+# -------------------------
+def create_sentiment_model():
+    """Create and train a simple sentiment analysis model"""
+    print("Creating sentiment analysis model...")
+    
+    # Sample training data
+    sample_data = [
+        ("This is amazing! I love it!", "positive"),
+        ("Great product, highly recommend", "positive"),
+        ("Excellent service and quality", "positive"),
+        ("I'm so happy with this purchase", "positive"),
+        ("Outstanding experience", "positive"),
+        ("Perfect! Exactly what I needed", "positive"),
+        ("Fantastic quality and fast delivery", "positive"),
+        ("Best purchase I've made", "positive"),
+        ("Love it! Will buy again", "positive"),
+        ("Incredible value for money", "positive"),
+        
+        ("This is terrible", "negative"),
+        ("Worst experience ever", "negative"),
+        ("I hate this product", "negative"),
+        ("Complete waste of money", "negative"),
+        ("Very disappointed", "negative"),
+        ("Awful quality, don't buy", "negative"),
+        ("Terrible customer service", "negative"),
+        ("Regret buying this", "negative"),
+        ("Poor quality and overpriced", "negative"),
+        ("Completely useless", "negative"),
+        
+        ("It's okay, nothing special", "neutral"),
+        ("Average product", "neutral"),
+        ("It works as expected", "neutral"),
+        ("Not bad, not great", "neutral"),
+        ("Decent quality", "neutral"),
+        ("Standard product", "neutral"),
+        ("Acceptable quality", "neutral"),
+        ("Fair price for what you get", "neutral"),
+        ("Does what it's supposed to do", "neutral"),
+        ("Neither good nor bad", "neutral"),
+    ]
+    
+    # Prepare data
+    texts = [item[0] for item in sample_data]
+    labels = [item[1] for item in sample_data]
+    
+    # Create TF-IDF vectorizer
+    vectorizer = TfidfVectorizer(
+        max_features=1000,
+        stop_words='english',
+        ngram_range=(1, 2),
+        lowercase=True
+    )
+    
+    # Transform texts
+    X = vectorizer.fit_transform(texts)
+    y = np.array(labels)
+    
+    # Train model
+    model = MultinomialNB()
+    model.fit(X, y)
+    
+    # Save model and vectorizer
+    with open(EMOTION_MODEL_FILE, "wb") as f:
+        pickle.dump(model, f)
+    
+    with open(VECTORIZER_FILE, "wb") as f:
+        pickle.dump(vectorizer, f)
+    
+    print("✅ Sentiment model created and saved!")
+    return model, vectorizer
+
+# -------------------------
+# Load or create sentiment model
 # -------------------------
 def load_pickle(path):
+    if not os.path.exists(path):
+        print(f"❌ File not found: {path}")
+        return None
+    
     try:
         with open(path, "rb") as f:
             obj = pickle.load(f)
-        print(f"✅ Loaded: {path}")
+        print(f"✅ Successfully loaded: {path}")
         return obj
     except Exception as e:
         print(f"❌ Failed to load {path}: {e}")
         return None
 
+# Load models
+print("Loading sentiment analysis models...")
 sentiment_model = load_pickle(EMOTION_MODEL_FILE)
 tfidf_vectorizer = load_pickle(VECTORIZER_FILE)
 
+# Create models if they don't exist
+if sentiment_model is None or tfidf_vectorizer is None:
+    print("Creating new sentiment analysis model...")
+    sentiment_model, tfidf_vectorizer = create_sentiment_model()
+
+print("✅ Sentiment analysis ready!")
+
 # -------------------------
-# DB helpers
+# Sentiment prediction functions
+# -------------------------
+def predict_sentiment_ml(text):
+    """Predict sentiment using trained ML model"""
+    if not text or text.strip() == "":
+        return "neutral"
+    
+    if sentiment_model is None or tfidf_vectorizer is None:
+        return "Unknown"
+    
+    try:
+        X = tfidf_vectorizer.transform([text])
+        prediction = sentiment_model.predict(X)
+        predicted_sentiment = str(prediction[0])
+        
+        print(f"💭 ML Sentiment: '{text[:50]}...' -> {predicted_sentiment}")
+        return predicted_sentiment
+        
+    except Exception as e:
+        print(f"❌ ML sentiment prediction error: {e}")
+        return predict_sentiment_textblob(text)  # Fallback
+
+def predict_sentiment_textblob(text):
+    """Fallback sentiment analysis using TextBlob"""
+    try:
+        if not text or text.strip() == "":
+            return "neutral"
+            
+        blob = TextBlob(text)
+        polarity = blob.sentiment.polarity
+        
+        if polarity > 0.1:
+            return "positive"
+        elif polarity < -0.1:
+            return "negative"
+        else:
+            return "neutral"
+            
+    except Exception as e:
+        print(f"❌ TextBlob sentiment error: {e}")
+        return "neutral"  # Safe default
+
+def predict_sentiment(text):
+    """Main sentiment prediction function"""
+    # Try ML model first, fallback to TextBlob
+    result = predict_sentiment_ml(text)
+    if result == "Unknown":
+        result = predict_sentiment_textblob(text)
+    return result
+
+# -------------------------
+# Database helpers
 # -------------------------
 def get_db_connection():
-    # reuse connection per-request via flask.g
     conn = getattr(g, "_database", None)
     if conn is None:
-        print("📡 Connecting to database...")
         conn = sqlite3.connect(APP_DB)
         conn.row_factory = sqlite3.Row
         g._database = conn
@@ -58,6 +199,7 @@ def close_db_connection(exception):
 def init_db():
     conn = sqlite3.connect(APP_DB)
     cursor = conn.cursor()
+    
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,6 +208,7 @@ def init_db():
             is_admin INTEGER DEFAULT 0
         )
     """)
+    
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS feedback (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -77,22 +220,22 @@ def init_db():
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    
     conn.commit()
     conn.close()
-    print("✅ Database (tables) initialized.")
+    print("✅ Database initialized.")
 
-# initialize DB on startup
+# Initialize database
 init_db()
 
 # -------------------------
 # JWT helpers
 # -------------------------
 def create_token(payload_dict):
-    # adds expiry if not present
     if "exp" not in payload_dict:
         payload_dict["exp"] = datetime.datetime.utcnow() + datetime.timedelta(hours=2)
+    
     token = jwt.encode(payload_dict, app.config["SECRET_KEY"], algorithm="HS256")
-    # PyJWT >=2 returns str, older versions bytes — ensure string
     if isinstance(token, bytes):
         token = token.decode("utf-8")
     return token
@@ -112,19 +255,19 @@ def token_required(f):
         auth_header = request.headers.get("Authorization", None)
         if not auth_header:
             return jsonify({"error": "Authorization header missing"}), 401
+        
         parts = auth_header.split()
         if len(parts) != 2 or parts[0].lower() != "bearer":
             return jsonify({"error": "Invalid Authorization header format. Use: Bearer <token>"}), 401
+        
         token = parts[1]
         data = decode_token(token)
         if isinstance(data, dict) and "error" in data:
             return jsonify({"error": data["error"]}), 401
-
-        # If token corresponds to static admin, we will see is_admin True and user_id 0
+        
         user_id = data.get("user_id")
         is_admin = bool(data.get("is_admin", False))
-
-        # load user if user_id > 0
+        
         user = None
         if user_id and user_id != 0:
             conn = get_db_connection()
@@ -135,13 +278,11 @@ def token_required(f):
             else:
                 return jsonify({"error": "User not found"}), 401
         else:
-            # static admin token: represent as user-like dict
             if is_admin and user_id == 0:
                 user = {"id": 0, "email": "admin", "is_admin": True}
             else:
                 return jsonify({"error": "Invalid token user"}), 401
-
-        # attach to kwargs
+        
         return f(current_user=user, token_data=data, *args, **kwargs)
     return decorated
 
@@ -150,22 +291,20 @@ def token_required(f):
 # -------------------------
 @app.route("/api", methods=["GET"])
 def health():
-    return jsonify({"message": "API server is running"}), 200
+    return jsonify({"message": "API server is running", "sentiment_model_loaded": sentiment_model is not None}), 200
 
-# -------------------------
-# Signup
-# -------------------------
 @app.route("/signup", methods=["POST"])
 def signup():
     data = request.get_json() or {}
     email = data.get("email")
     password = data.get("password")
-    is_admin = int(bool(data.get("is_admin", 0)))  # optional
-
+    is_admin = int(bool(data.get("is_admin", 0)))
+    
     if not email or not password:
         return jsonify({"error": "Email and password required"}), 400
-
+    
     hashed = generate_password_hash(password)
+    
     try:
         conn = get_db_connection()
         cur = conn.execute(
@@ -173,81 +312,64 @@ def signup():
             (email, hashed, is_admin)
         )
         conn.commit()
-        print(f"🆕 New user signed up: {email} | admin={bool(is_admin)}")
+        print(f"New user signed up: {email} | admin={bool(is_admin)}")
         return jsonify({"message": "User registered successfully"}), 201
     except sqlite3.IntegrityError:
         return jsonify({"error": "Email already exists"}), 400
     except Exception as e:
-        print("❌ Signup error:", e)
+        print("Signup error:", e)
         return jsonify({"error": "Server error"}), 500
 
-# -------------------------
-# Login (normal users + static admin)
-# -------------------------
 @app.route("/login", methods=["POST"])
 def login():
     data = request.get_json() or {}
     email = data.get("email")
     password = data.get("password")
-
+    
+    # Static admin login
     if email == "admin" and password == "admin123":
-        # static admin login
         token = create_token({"user_id": 0, "is_admin": True})
-        print("🔐 Admin logged in (static admin)")
+        print("Admin logged in (static admin)")
         return jsonify({"message": "Login successful", "token": token, "is_admin": True}), 200
-
+    
     if not email or not password:
         return jsonify({"error": "Email and password required"}), 400
-
+    
     try:
         conn = get_db_connection()
         cur = conn.execute("SELECT id, email, password, is_admin FROM users WHERE email = ?", (email,))
         row = cur.fetchone()
+        
         if not row:
-            print(f"❌ Login failed - user not found: {email}")
+            print(f"Login failed - user not found: {email}")
             return jsonify({"error": "Invalid credentials"}), 401
-
+        
         stored_hash = row["password"]
         if not check_password_hash(stored_hash, password):
-            print(f"❌ Login failed - wrong password: {email}")
+            print(f"Login failed - wrong password: {email}")
             return jsonify({"error": "Invalid credentials"}), 401
-
+        
         token = create_token({"user_id": row["id"], "is_admin": bool(row["is_admin"])})
-        print(f"✅ Login successful for: {email} | admin={bool(row['is_admin'])}")
+        print(f"Login successful for: {email} | admin={bool(row['is_admin'])}")
         return jsonify({"message": "Login successful", "token": token, "is_admin": bool(row["is_admin"])}), 200
-
+        
     except Exception as e:
-        print("❌ Login error:", e)
+        print("Login error:", e)
         return jsonify({"error": "Server error"}), 500
 
-# -------------------------
-# Feedback submission (requires token)
-# Body: { "rating": int, "comment": str }
-# -------------------------
 @app.route("/feedback", methods=["POST"])
 @token_required
 def submit_feedback(current_user, token_data):
     data = request.get_json() or {}
     rating = data.get("rating")
     comment = data.get("comment")
-
+    
     if comment is None or rating is None:
         return jsonify({"error": "rating and comment are required"}), 400
-
-    # Predict sentiment using loaded model+vectorizer
-    try:
-        if sentiment_model is None or tfidf_vectorizer is None:
-            print("⚠️ Model or vectorizer not loaded; cannot predict sentiment.")
-            predicted = "Unknown"
-        else:
-            X = tfidf_vectorizer.transform([comment])
-            pred = sentiment_model.predict(X)
-            # pred might be an array of labels; pick first
-            predicted = str(pred[0])
-    except Exception as e:
-        print("❌ Sentiment prediction error:", e)
-        predicted = "Unknown"
-
+    
+    # Predict sentiment
+    predicted = predict_sentiment(comment)
+    
     try:
         conn = get_db_connection()
         conn.execute(
@@ -258,32 +380,28 @@ def submit_feedback(current_user, token_data):
         print(f"📝 Feedback saved by {current_user.get('email')} | sentiment={predicted}")
         return jsonify({"message": "Feedback submitted", "predicted_sentiment": predicted}), 201
     except Exception as e:
-        print("❌ Feedback save error:", e)
+        print("Feedback save error:", e)
         return jsonify({"error": "Server error"}), 500
 
-# -------------------------
-# Admin: view all feedback + summary
-# -------------------------
 @app.route("/admin/feedback", methods=["GET"])
 @token_required
 def admin_feedback(current_user, token_data):
-    # allow only admin tokens (either static admin or DB admin)
     if not current_user.get("is_admin"):
         return jsonify({"error": "Access denied: admin only"}), 403
-
+    
     try:
         conn = get_db_connection()
         cur = conn.execute("SELECT id, user_id, email, rating, comment, sentiment, created_at FROM feedback ORDER BY created_at DESC")
         rows = cur.fetchall()
         feedback_list = [dict(r) for r in rows]
-
-        # summary
+        
+        # Summary
         total = len(feedback_list)
         pos = sum(1 for f in feedback_list if str(f.get("sentiment")).lower() == "positive")
         neg = sum(1 for f in feedback_list if str(f.get("sentiment")).lower() == "negative")
         neutral = sum(1 for f in feedback_list if str(f.get("sentiment")).lower() == "neutral")
         unknown = total - (pos + neg + neutral)
-
+        
         summary = {
             "total_reviews": total,
             "positive": pos,
@@ -291,20 +409,17 @@ def admin_feedback(current_user, token_data):
             "neutral": neutral,
             "unknown": unknown
         }
-
-        print(f"📊 Admin dashboard requested by {current_user.get('email')}")
+        
+        print(f"Admin dashboard requested by {current_user.get('email')}")
         return jsonify({"summary": summary, "reviews": feedback_list}), 200
+        
     except Exception as e:
-        print("❌ Admin feedback error:", e)
+        print("Admin feedback error:", e)
         return jsonify({"error": "Server error"}), 500
 
-# -------------------------
-# Optionally: a protected user profile route
-# -------------------------
 @app.route("/profile", methods=["GET"])
 @token_required
 def profile(current_user, token_data):
-    # return user info (safe)
     return jsonify({
         "id": current_user["id"],
         "email": current_user.get("email"),
@@ -312,8 +427,41 @@ def profile(current_user, token_data):
     }), 200
 
 # -------------------------
+# Test sentiment endpoint (optional)
+# -------------------------
+@app.route("/test-sentiment", methods=["POST"])
+def test_sentiment():
+    """Test endpoint to check sentiment prediction"""
+    data = request.get_json() or {}
+    text = data.get("text", "")
+    
+    if not text:
+        return jsonify({"error": "Text required"}), 400
+    
+    sentiment = predict_sentiment(text)
+    
+    # Also get TextBlob sentiment for comparison
+    try:
+        blob = TextBlob(text)
+        textblob_sentiment = "positive" if blob.sentiment.polarity > 0.1 else "negative" if blob.sentiment.polarity < -0.1 else "neutral"
+        textblob_polarity = blob.sentiment.polarity
+    except:
+        textblob_sentiment = "error"
+        textblob_polarity = 0
+    
+    return jsonify({
+        "text": text,
+        "predicted_sentiment": sentiment,
+        "textblob_sentiment": textblob_sentiment,
+        "textblob_polarity": textblob_polarity
+    })
+
+# -------------------------
 # Run
 # -------------------------
 if __name__ == "__main__":
-    print("🚀 Starting Flask server...")
+    print("🚀 Starting Flask server with sentiment analysis...")
+    print("📊 Sentiment model status:", "✅ Ready" if sentiment_model else "❌ Not loaded")
+    print("🔑 Admin login: email='admin', password='admin123'")
+    print("🧪 Test sentiment at: POST /test-sentiment with {'text': 'your text here'}")
     app.run(debug=True)
